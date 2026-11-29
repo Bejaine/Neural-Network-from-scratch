@@ -78,6 +78,30 @@ def init_params(layer_sizes, method="he", seed=0):
     return params
 
 
+def relu(z):
+    return np.maximum(0.0, z)
+
+
+def forward(X, params):
+    """
+    X: (N, 784)
+    returns: logits (N, 10) and cache with everything backprop would need
+    """
+    W1, b1 = params["W1"], params["b1"]
+    W2, b2 = params["W2"], params["b2"]
+    W3, b3 = params["W3"], params["b3"]
+
+    z1 = X @ W1 + b1
+    a1 = relu(z1)
+    z2 = a1 @ W2 + b2
+    a2 = relu(z2)
+    logits = a2 @ W3 + b3
+
+    cache = {"X": X, "z1": z1, "a1": a1, "z2": z2, "a2": a2}
+
+    return logits, cache
+
+
 if __name__ == "__main__":
     X_train, y_train, X_test, y_test = load_data("../dataset/")
     print(X_train.shape, y_train.shape, X_test.shape, y_test.shape)
@@ -85,5 +109,10 @@ if __name__ == "__main__":
 
     cfg = Config()
     p = init_params(cfg.layer_sizes, cfg.init, cfg.seed)
-    print({k: v.shape for k, v in p.itmes()})
-    print(p["W1"].std(), np.sqrt(2 / cfg.layer_size[0]))
+    print({k: v.shape for k, v in p.items()})
+    print(p["W1"].std(), np.sqrt(2 / cfg.layer_sizes[0]))
+
+    logits, cache = forward(X_train[:5], p)
+    print(logits.shape)
+    print(logits[0])
+    print((cache["a1"] == 0).mean())
