@@ -1,5 +1,23 @@
 import numpy as np
 import gzip, struct, os
+from dataclasses import dataclass, replace
+
+
+@dataclass
+class Config:
+    layer_sizes: tuple = (784, 356, 128, 10)
+    init: str = "he"
+    seed: int = 0
+    lr: float = 0.1
+    batch_size: int = 128
+    epochs: int = 10
+    optimizer: str = "sgd"
+    l2: float = 0.0
+    dropout: float = 0.0
+
+
+base = Config()
+xavier_run = replace(base, init="xavier")
 
 
 def read_idx(path):
@@ -31,7 +49,41 @@ def load_data(folder):
     return X_train, y_train, X_test, y_test
 
 
+def init_params(layer_sizes, method="he", seed=0):
+    """
+    layer_sizes: e.g. (784, 256, 128, 10)
+    method: "zeros", "xavier" or "he
+    returns: {"W1": (784, 256), "b1": (256,), "W2": ..., ...}
+    """
+
+    # dict mapping init method to lambda func computing std dev from input and output sizes
+    std_fns = {
+        "zeros": lambda fan_in, fan_out: 0.0,
+        "xavier": lambda fan_in, fan_out: np.sqrt(2.0 / (fan_in + fan_out)), # formula for xavier initialisation
+        "he": lambda fan_in, fan_out: np.sqrt(2.0 / fan_in) # formula for he initialisation 
+    }
+    if method not in std_fns:
+        raise ValueError(f"Unknown initialisation method '{method}'. Choose from {list(std_fns)}")
+
+    rng = np.random.default_rng(seed)
+    params = {}
+
+    # looping over each layer, obtaining previous layer size as input features and current layer size as output neurons, calling the std dev func to initialse bias to zeros and weights using random sampling from a gaussian distribution and scaling it by the std dev 
+    for i in range(1, len(layer_sizes)):
+        fan_in, fan_out = layer_sizes[i-1], layer_sizes[i]
+        std = std_fns[method](fan_in, fan_out)
+        params[f"W{i}"] = rng.standard_normal((fan_in, fan_out)).astype(np.float64) * std
+        params[f"b{i}"] = np.zeros(fan_out, dtype=np.float64)
+
+    return params
+
+
 if __name__ == "__main__":
     X_train, y_train, X_test, y_test = load_data("../dataset/")
     print(X_train.shape, y_train.shape, X_test.shape, y_test.shape)
     print(X_train.min(), X_train.max(), np.bincount(y_train))
+
+    cfg = Config()
+    p = init_params(cfg.layer_sizes, cfg.init, cfg.seed)
+    print({k: v.shape for k, v in p.itmes()})
+    print(p["W1"].std(), np.sqrt(2 / cfg.layer_size[0]))
