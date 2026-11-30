@@ -123,6 +123,33 @@ def softmax_cross_entropy(logits, y):
     return loss, dlogits
 
 
+def backward(dlogits, params, cache):
+    """
+    dlogits: (N, 10) gradient of the loss w.r.t. the logits
+    returns: grads dict with the same keys and shapes as params
+    """
+    X, z1, a1, z2, a2 = cache["X"], cache["z1"], cache["a1"], cache["z2"], cache["a2"]
+    W2, W3 = params["W2"], params["W3"]
+
+    # Output layer
+    dW3 = a2.T @ dlogits                 # (h2, 10)
+    db3 = dlogits.sum(axis=0)            # (10,)
+
+    # Hidden layer 2
+    da2 = dlogits @ W3.T                 # (N, h2)
+    dz2 = da2 * (z2 > 0)                 # ReLU derivative
+    dW2 = a1.T @ dz2                     # (h1, h2)
+    db2 = dz2.sum(axis=0)                # (h2,)
+
+    # Hidden layer 1
+    da1 = dz2 @ W2.T                     # (N, h1)
+    dz1 = da1 * (z1 > 0)
+    dW1 = X.T @ dz1                      # (784, h1)
+    db1 = dz1.sum(axis=0)                # (h1,)
+
+    return {"W1": dW1, "b1": db1, "W2": dW2, "b2": db2, "W3": dW3, "b3": db3}
+
+
 if __name__ == "__main__":
     X_train, y_train, X_test, y_test = load_data("../dataset/")
     print(X_train.shape, y_train.shape, X_test.shape, y_test.shape)
@@ -149,3 +176,6 @@ if __name__ == "__main__":
 
     # Overflow test: the naive softmax would give nan here
     print(softmax_cross_entropy(np.array([[1000., 0., 0.]]), np.array([0]))[0])  # ~0, not nan
+
+    grads = backward(dlogits, p, cache)
+    print(all(grads[k].shape == p[k].shape for k in p))   # True
