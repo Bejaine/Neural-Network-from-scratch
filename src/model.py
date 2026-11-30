@@ -82,23 +82,27 @@ def relu(z):
     return np.maximum(0.0, z)
 
 
-def forward(X, params):
-    """
-    X: (N, 784)
-    returns: logits (N, 10) and cache with everything backprop would need
-    """
+def forward(X, params, p_drop=0.0, rng=None):
     W1, b1 = params["W1"], params["b1"]
     W2, b2 = params["W2"], params["b2"]
     W3, b3 = params["W3"], params["b3"]
 
     z1 = X @ W1 + b1
     a1 = relu(z1)
+    m1 = None
+    if p_drop > 0:                                   # training only
+        m1 = (rng.random(a1.shape) >= p_drop) / (1.0 - p_drop)
+        a1 = a1 * m1
+
     z2 = a1 @ W2 + b2
     a2 = relu(z2)
+    m2 = None
+    if p_drop > 0:
+        m2 = (rng.random(a2.shape) >= p_drop) / (1.0 - p_drop)
+        a2 = a2 * m2
+
     logits = a2 @ W3 + b3
-
-    cache = {"X": X, "z1": z1, "a1": a1, "z2": z2, "a2": a2}
-
+    cache = {"X": X, "z1": z1, "a1": a1, "z2": z2, "a2": a2, "m1": m1, "m2": m2}
     return logits, cache
 
 
@@ -124,28 +128,26 @@ def softmax_cross_entropy(logits, y):
 
 
 def backward(dlogits, params, cache):
-    """
-    dlogits: (N, 10) gradient of the loss w.r.t. the logits
-    returns: grads dict with the same keys and shapes as params
-    """
     X, z1, a1, z2, a2 = cache["X"], cache["z1"], cache["a1"], cache["z2"], cache["a2"]
+    m1, m2 = cache["m1"], cache["m2"]
     W2, W3 = params["W2"], params["W3"]
 
-    # Output layer
-    dW3 = a2.T @ dlogits                 # (h2, 10)
-    db3 = dlogits.sum(axis=0)            # (10,)
+    dW3 = a2.T @ dlogits
+    db3 = dlogits.sum(axis=0)
 
-    # Hidden layer 2
-    da2 = dlogits @ W3.T                 # (N, h2)
-    dz2 = da2 * (z2 > 0)                 # ReLU derivative
-    dW2 = a1.T @ dz2                     # (h1, h2)
-    db2 = dz2.sum(axis=0)                # (h2,)
+    da2 = dlogits @ W3.T
+    if m2 is not None:
+        da2 = da2 * m2                               # dropout mask
+    dz2 = da2 * (z2 > 0)
+    dW2 = a1.T @ dz2
+    db2 = dz2.sum(axis=0)
 
-    # Hidden layer 1
-    da1 = dz2 @ W2.T                     # (N, h1)
+    da1 = dz2 @ W2.T
+    if m1 is not None:
+        da1 = da1 * m1
     dz1 = da1 * (z1 > 0)
-    dW1 = X.T @ dz1                      # (784, h1)
-    db1 = dz1.sum(axis=0)                # (h1,)
+    dW1 = X.T @ dz1
+    db1 = dz1.sum(axis=0)
 
     return {"W1": dW1, "b1": db1, "W2": dW2, "b2": db2, "W3": dW3, "b3": db3}
 
@@ -188,6 +190,76 @@ def grad_check(params, X, y, n_checks=5, eps=1e-5, seed=0):
     return results
 
 
+def sgd_step(params, grads, lr):
+    for k in params:
+        params[k] -= lr * grads[k]
+
+
+class Adam:
+    def __init__(self, params, lr=1e-3, beta1=0.9, beta2=0.999, eps=1e-8):
+        self.lr, self.b1, self.b2, self.eps = lr, beta1, beta2, eps
+        self.m = {k: np.zeros_like(v) for k, v in params.items()}
+        self.v = {k: np.zeros_like(v) for k, v in params.items()}
+        self.t = 0
+
+    def update(self, params, grads):
+        self.t += 1
+        for k in params:
+            self.m[k] = self.b1 * self.m[k] + (1 - self.b1) * grads[k]
+            self.v[k] = self.b2 * self.v[k] + (1 - self.b2) * grads[k] ** 2
+            m_hat = self.m[k] / (1 - self.b1 ** self.t)      # bias correction
+            v_hat = self.v[k] / (1 - self.b2 ** self.t)
+            params[k] -= self.lr * m_hat / (np.sqrt(v_hat) + self.eps)
+
+
+def evaluate(params, X, y, l2=0.0, chunk=5000):
+    """Returns (loss, accuracy) with dropout off."""
+    total_loss, correct = 0.0, 0
+    for s in range(0, len(X), chunk):
+        logits, _ = forward(X[s:s+chunk], params)
+        total_loss += softmax_cross_entropy(logits, y[s:s+chunk])[0] * len(logits)
+        correct += (logits.argmax(axis=1) == y[s:s+chunk]).sum()
+    loss = total_loss / len(X)
+    if l2 > 0:                                       # report the same objective we train on
+        loss += 0.5 * l2 * sum((params[k] ** 2).sum() for k in params if k.startswith("W"))
+    return loss, correct / len(X)
+
+
+def train(cfg, X_tr, y_tr, X_val, y_val, verbose=True):
+    params = init_params(cfg.layer_sizes, cfg.init, cfg.seed)
+    rng = np.random.default_rng(cfg.seed)
+    opt = Adam(params, lr=cfg.lr) if cfg.optimizer == "adam" else None
+    hist = {"train_loss": [], "val_loss": [], "val_acc": []}
+    N = len(X_tr)
+
+    for epoch in range(cfg.epochs):
+        perm = rng.permutation(N)
+        batch_losses = []
+        for s in range(0, N, cfg.batch_size):
+            idx = perm[s:s + cfg.batch_size]
+            logits, cache = forward(X_tr[idx], params, cfg.dropout, rng)
+            loss, dlogits = softmax_cross_entropy(logits, y_tr[idx])
+            grads = backward(dlogits, params, cache)
+
+            if cfg.l2 > 0:                           # L2 on weights only, not biases
+                for k in params:
+                    if k.startswith("W"):
+                        grads[k] += cfg.l2 * params[k]
+
+            if opt: opt.update(params, grads)
+            else:   sgd_step(params, grads, cfg.lr)
+            batch_losses.append(loss)
+
+        vl, va = evaluate(params, X_val, y_val, cfg.l2)
+        hist["train_loss"].append(float(np.mean(batch_losses)))
+        hist["val_loss"].append(vl)
+        hist["val_acc"].append(va)
+        if verbose:
+            print(f"epoch {epoch+1:2d} | train {hist['train_loss'][-1]:.4f} | val {vl:.4f} | acc {va:.4f}")
+
+    return params, hist
+
+
 if __name__ == "__main__":
     X_train, y_train, X_test, y_test = load_data("../dataset/")
     print(X_train.shape, y_train.shape, X_test.shape, y_test.shape)
@@ -224,3 +296,15 @@ if __name__ == "__main__":
     for k, v in res.items():
         print(f"  {k}: {v:.2e}")
     print("Overall max:", max(res.values()))
+
+    X_train = X_train.astype(np.float64)
+    X_test = X_test.astype(np.float64)
+
+    # 50k train / 10k validation split
+    perm = np.random.default_rng(0).permutation(len(X_train))
+    val_idx, tr_idx = perm[:10000], perm[10000:]
+    X_tr, y_tr = X_train[tr_idx], y_train[tr_idx]
+    X_val, y_val = X_train[val_idx], y_train[val_idx]
+
+    cfg = Config(layer_sizes=(784, 256, 128, 10))
+    params, hist = train(cfg, X_tr, y_tr, X_val, y_val)
