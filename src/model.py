@@ -102,6 +102,27 @@ def forward(X, params):
     return logits, cache
 
 
+def softmax_cross_entropy(logits, y):
+    """
+    logits: (N, 10), y: (N,) integer labels
+    returns: scalar mean loss, dlogits (N, 10)
+    """
+    N = logits.shape[0]
+
+    # Stable log-softmax: subtract the row max before exponentiating
+    shifted = logits - logits.max(axis=1, keepdims=True)
+    log_probs = shifted - np.log(np.exp(shifted).sum(axis=1, keepdims=True))
+
+    loss = -log_probs[np.arange(N), y].mean()
+
+    # Gradient: (p - one_hot) / N
+    dlogits = np.exp(log_probs)          # this is the softmax output p
+    dlogits[np.arange(N), y] -= 1.0
+    dlogits /= N
+
+    return loss, dlogits
+
+
 if __name__ == "__main__":
     X_train, y_train, X_test, y_test = load_data("../dataset/")
     print(X_train.shape, y_train.shape, X_test.shape, y_test.shape)
@@ -116,3 +137,15 @@ if __name__ == "__main__":
     print(logits.shape)
     print(logits[0])
     print((cache["a1"] == 0).mean())
+
+    loss, dlogits = softmax_cross_entropy(logits, y_train[:5])
+    print(loss)                      # He init: somewhere around 2-3
+    print(dlogits.sum(axis=1))       # every row should be ~0
+
+    # Zeros init: the loss should be exactly ln(10)
+    pz = init_params(cfg.layer_sizes, "zeros", 0)
+    lz, _ = softmax_cross_entropy(forward(X_train[:5], pz)[0], y_train[:5])
+    print(lz, np.log(10))            # both 2.302585...
+
+    # Overflow test: the naive softmax would give nan here
+    print(softmax_cross_entropy(np.array([[1000., 0., 0.]]), np.array([0]))[0])  # ~0, not nan
