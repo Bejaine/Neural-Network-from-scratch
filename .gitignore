@@ -1,2 +1,3 @@
 dataset/*
 !dataset/readme.md
+src/__pycache__/
