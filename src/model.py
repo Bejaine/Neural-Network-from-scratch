@@ -150,6 +150,44 @@ def backward(dlogits, params, cache):
     return {"W1": dW1, "b1": db1, "W2": dW2, "b2": db2, "W3": dW3, "b3": db3}
 
 
+def grad_check(params, X, y, n_checks=5, eps=1e-5, seed=0):
+    """
+    Compares analytic gradients with centered finite differences.
+    Returns {param_name: max relative error over n_checks random entries}.
+    """
+    rng = np.random.default_rng(seed)
+    X = X.astype(np.float64)
+
+    # Analytic gradients, computed once
+    logits, cache = forward(X, params)
+    _, dlogits = softmax_cross_entropy(logits, y)
+    grads = backward(dlogits, params, cache)
+
+    def loss_fn():
+        return softmax_cross_entropy(forward(X, params)[0], y)[0]
+
+    results = {}
+    for k in params:
+        errs = []
+        for _ in range(n_checks):
+            idx = np.unravel_index(rng.integers(params[k].size), params[k].shape)
+            orig = params[k][idx]
+
+            params[k][idx] = orig + eps
+            loss_plus = loss_fn()
+            params[k][idx] = orig - eps
+            loss_minus = loss_fn()
+            params[k][idx] = orig                      # restore
+
+            numeric = (loss_plus - loss_minus) / (2 * eps)
+            analytic = grads[k][idx]
+            err = abs(analytic - numeric) / max(abs(analytic) + abs(numeric), 1e-12)
+            errs.append(err)
+            print(f"{k}{idx}: analytic={analytic:.3e} numeric={numeric:.3e} rel_err={err:.2e}")
+        results[k] = max(errs)
+    return results
+
+
 if __name__ == "__main__":
     X_train, y_train, X_test, y_test = load_data("../dataset/")
     print(X_train.shape, y_train.shape, X_test.shape, y_test.shape)
@@ -179,3 +217,10 @@ if __name__ == "__main__":
 
     grads = backward(dlogits, p, cache)
     print(all(grads[k].shape == p[k].shape for k in p))   # True
+
+    p = init_params(cfg.layer_sizes, "he", seed=1)
+    res = grad_check(p, X_train[:10], y_train[:10], n_checks=5)
+    print("\nMax relative error per parameter:")
+    for k, v in res.items():
+        print(f"  {k}: {v:.2e}")
+    print("Overall max:", max(res.values()))
