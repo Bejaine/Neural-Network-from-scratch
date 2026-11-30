@@ -85,7 +85,8 @@ on 10 training images, using relative error $|a-n|/\max(|a|+|n|,10^{-12})$. A Ta
 |---|---|---|---|---|---|---|
 |Max relative error|6.4e-8|3.7e-10|9.7e-9|4.9e-9|4.6e-8|8.2e-10|
 
-> [!success] Result The overall maximum relative error is **6.4e-8**, below the 1e-7 threshold, so backprop is correct. Entries where both gradients are exactly 0 (dead ReLUs, always-black border pixels) trivially agree.
+> [!success]
+Result The overall maximum relative error is **6.4e-8**, below the 1e-7 threshold, so backprop is correct. Entries where both gradients are exactly 0 (dead ReLUs, always-black border pixels) trivially agree.
 
 Other sanity checks:
 
